@@ -108,6 +108,9 @@ jobs:
           grep "SHA-256" /tmp/cert-optimized.txt > /tmp/sha-optimized.txt
           test -s /tmp/sha-debug.txt
           diff /tmp/sha-debug.txt /tmp/sha-optimized.txt
+          # And it is the fixed key of tools/ci-debug.keystore, not a throwaway one made by the build
+          # machine: an APK signed with any other key cannot update an installed copy.
+          grep -qi "378cbbfad9d21820e0a03e59d453ec8c6d62d457abc0d1c62c22cc5794b28b1e" /tmp/sha-optimized.txt
           # And really not debuggable.
           AAPT2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)"
           "$AAPT2" dump badging "$APK" > /tmp/badging.txt
@@ -126,7 +129,8 @@ jobs:
       # Run this workflow by hand with "release" ticked to publish the APK as a permanent GitHub
       # release, which is also where the in-app updater looks. The tag is v<versionName>.
       - name: Publish release
-        if: github.event_name == 'workflow_dispatch' && inputs.release
+        # Only from main: a release is what every install is offered as an update.
+        if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
