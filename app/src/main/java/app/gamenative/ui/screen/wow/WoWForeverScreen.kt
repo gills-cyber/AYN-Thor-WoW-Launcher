@@ -63,6 +63,8 @@ import app.gamenative.ui.theme.WowMuted
 import app.gamenative.ui.theme.WowSubtle
 import app.gamenative.utils.AppUpdater
 import app.gamenative.utils.ExitBehavior
+import app.gamenative.utils.GraphicsPreset
+import app.gamenative.utils.LaunchTiming
 import com.winlator.core.AppUtils
 import app.gamenative.utils.SettingsBackup
 import app.gamenative.utils.SystemMenuHelper
@@ -117,6 +119,9 @@ fun WoWForeverScreen(
     var restoreTarget by remember { mutableStateOf<File?>(null) }
     val freeStorageBytes = remember { HealthMonitor.freeBytes(context.filesDir) }
     val lastExitNote = remember { ExitBehavior.lastExitNote(context) }
+    val lastLaunchNote = remember { LaunchTiming.note(context) }
+    var graphicsPreset by remember { mutableStateOf(GraphicsPreset.get(context, flavor.name)) }
+    var graphicsPending by remember { mutableStateOf(GraphicsPreset.isPending(context, flavor.name)) }
     var gamePath by remember { mutableStateOf(GamePath.load(context)) }
     var files by remember { mutableStateOf(GamePath.Status()) }
     var isLaunching by remember { mutableStateOf(false) }
@@ -220,6 +225,8 @@ fun WoWForeverScreen(
         forceGamepadUi = ButtonPad.forceGamepadUi(context, selected)
         r3Toggle = ButtonPad.r3Toggle(context, selected)
         fpsCap = FpsCap.get(context, selected)
+        graphicsPreset = GraphicsPreset.get(context, selected.name)
+        graphicsPending = GraphicsPreset.isPending(context, selected.name)
         errorMessage = null
         versionStatus = null
         gamePath = GamePath.load(context)
@@ -251,6 +258,7 @@ fun WoWForeverScreen(
         isLaunching = true
         errorMessage = null
         statusText = "Preparing components..."
+        LaunchTiming.onPlayPressed()
 
         launchJob = scope.launch {
             try {
@@ -260,6 +268,7 @@ fun WoWForeverScreen(
                     }
                 }
                 statusText = "Booting into ${flavor.gameName}..."
+                LaunchTiming.onPrepared()
                 onLaunch(containerId)
                 // login.txt holds the password in plain text: remove it after the game starts (5 min on a build's first launch, 1 min after).
                 if (BattleNetSignIn.autoLoginEnabled(context)) BattleNetSignIn.scheduleLoginFileRemoval(context, File(gamePath))
@@ -279,7 +288,11 @@ fun WoWForeverScreen(
     }
 
     LifecycleResumeEffect(gamePath) {
-        checkFiles()
+        // The daily settings backup, in the background. A launch waits for it only if it is still running.
+        if (checkFiles() && files.hasStorageAccess && !isLaunching) {
+            SettingsBackup.startAutoBackup(context, File(gamePath), FLAVOR_DIR)
+        }
+        graphicsPending = GraphicsPreset.isPending(context, flavor.name)
         isLaunching = false
         statusText = READY_STATUS
         if (versionStatus == null && !WoWLauncherState.shouldAutoLaunch) {
@@ -469,7 +482,25 @@ fun WoWForeverScreen(
                         systemHelper = it
                         SystemMenuHelper.setEnabled(context, it)
                     },
+                    graphicsPreset = graphicsPreset.takeUnless { flavor.isClassic },
+                    onGraphicsPreset = {
+                        graphicsPreset = it
+                        GraphicsPreset.set(context, flavor.name, it)
+                        graphicsPending = GraphicsPreset.isPending(context, flavor.name)
+                    },
                 )
+                if (graphicsPending && !flavor.isClassic) {
+                    Text(
+                        text = "Graphics: ${graphicsPreset.label} is written into the game's settings at the next launch, once. " +
+                            "After that the game's Graphics menu is yours to change.",
+                        fontSize = 11.sp,
+                        color = WowSubtle,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                lastLaunchNote?.let { note ->
+                    Text(text = note, fontSize = 11.sp, color = WowSubtle, textAlign = TextAlign.Center)
+                }
                 lastExitNote?.let { note ->
                     Text(text = note, fontSize = 11.sp, color = WowSubtle)
                 }
@@ -1182,6 +1213,8 @@ private fun LaunchSwitches(
     onCloseOnExit: (Boolean) -> Unit,
     systemHelper: Boolean,
     onSystemHelper: (Boolean) -> Unit,
+    graphicsPreset: GraphicsPreset?,
+    onGraphicsPreset: (GraphicsPreset) -> Unit,
 ) {
     @Composable
     fun Item(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
@@ -1212,6 +1245,23 @@ private fun LaunchSwitches(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = if (fpsCap == 0) "Game's own" else "$fpsCap fps",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = WowFrame,
+            )
+        }
+        // Tap to step through the choices. A preset is written into the game's settings once, at the
+        // next launch; "Unchanged" writes nothing. Not offered (null) for the Classic clients.
+        if (graphicsPreset != null) Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .height(48.dp)
+                .clickable(enabled = enabled) { onGraphicsPreset(graphicsPreset.next()) },
+        ) {
+            Text(text = "Graphics", fontSize = 12.sp, color = WowMuted)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = graphicsPreset.label,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 color = WowFrame,
@@ -1492,17 +1542,30 @@ private fun applyFpsCap(context: Context, root: File) {
 private fun prepareLaunch(context: Context, gameRoot: File, gpu: GpuProfile, onStatus: (String) -> Unit): String {
     checkFreeStorage(context, gameRoot)
     AppUpdater.cleanupDownloads(context)
+    LaunchTiming.step("storage check")
     installBundledComponents(context, onStatus)
+    LaunchTiming.step("drivers and components")
 
     check(File(gameRoot, BUILD_INFO).exists()) { "Missing $BUILD_INFO in $gameRoot. Copy it from your WoW install." }
     try {
+        // The daily settings backup starts when the launcher comes up, not here. If it is still running,
+        // it finishes before the pad and game settings are changed below (or is left behind after a while).
+        if (SettingsBackup.isAutoBackupRunning()) {
+            onStatus("Finishing the settings backup...")
+            if (!SettingsBackup.awaitAutoBackup()) Timber.w("Settings backup still running, launching without waiting for it")
+            LaunchTiming.step("waiting for the settings backup")
+        }
         PadSettings.init(context)
         PadSettings.launchProfile(WowFlavor.current.name).takeIf { it > 0 }?.let { PadSettings.loadProfile(it) }
         PadSettings.set(PadSettings.R3_TOGGLE, ButtonPad.r3Toggle(context, WowFlavor.current))
-        onStatus("Checking settings backup...")
-        SettingsBackup.autoBackupIfDue(context, gameRoot, FLAVOR_DIR)
-        ensureGameConfig(gameRoot, if (ButtonPad.forceGamepadUi(context, WowFlavor.current)) 0 else 1)
+        // The presets are not offered for the Classic clients (a different Graphics menu).
+        val preset = if (WowFlavor.current.isClassic) GraphicsPreset.UNCHANGED else GraphicsPreset.forMissingSettings(context, WowFlavor.current.name)
+        ensureGameConfig(gameRoot, if (ButtonPad.forceGamepadUi(context, WowFlavor.current)) 0 else 1, preset)
         applyFpsCap(context, gameRoot)
+        if (!WowFlavor.current.isClassic) {
+            GraphicsPreset.applyPending(context, WowFlavor.current.name, File(File(gameRoot, FLAVOR_DIR), "WTF/Config.wtf"))
+        }
+        LaunchTiming.step("game settings")
     } catch (e: Exception) {
         if (e.isPermissionDenied()) throw StorageAccessDeniedException(e)
         throw e
@@ -1526,6 +1589,7 @@ private fun prepareLaunch(context: Context, gameRoot: File, gpu: GpuProfile, onS
     }
     val arm64Exe = flavor.exeFile(gameRoot)
     check(arm64Exe.exists()) { "No ARM64 client in ${arm64Exe.parent} after download." }
+    LaunchTiming.step("game client check or download")
 
     // After the client download, so a first install already has its folder and version.
     SystemMenuHelper.prepare(
@@ -1533,6 +1597,7 @@ private fun prepareLaunch(context: Context, gameRoot: File, gpu: GpuProfile, onS
         File(gameRoot, FLAVOR_DIR),
         WowClientDownloader.readBuildInfo(File(gameRoot, BUILD_INFO))?.get("Version"),
     )
+    LaunchTiming.step("System button addon")
 
     onStatus("Configuring ${gpu.label} container...")
     val containerManager = ContainerManager(context)
@@ -1551,6 +1616,7 @@ private fun prepareLaunch(context: Context, gameRoot: File, gpu: GpuProfile, onS
         else Container.EXTERNAL_DISPLAY_MODE_OFF,
     )
     container.saveData()
+    LaunchTiming.step("container setup")
     return CONTAINER_ID
 }
 
@@ -1567,6 +1633,9 @@ private fun containerConfig(gameRoot: File, gpu: GpuProfile, exeName: String, sc
         put("graphicsDriverConfig", "version=${gpu.driver},adrenotoolsTurnip=1,resourceType=buffer,bcnEmulation=auto,quality=high")
         put("displayRenderer", "vulkan")
         put("dxwrapper", "dxvk-$DXVK_VERSION-1")
+        // No "async=1": the bundled DXVK is an ARM64 build of 2.4.1 without the async patch (its DLLs do not
+        // read DXVK_ASYNC). Where the driver has pipeline libraries it compiles shaders when the game
+        // loads them, not when they are first drawn.
         put("dxwrapperConfig", "version=$DXVK_VERSION-1")
         put("wineVersion", "$PROTON_VERSION-1")
         put("containerVariant", "bionic")
@@ -1633,8 +1702,12 @@ private val LEGACY_CONFIG_VALUES = mapOf(
 )
 
 /** [gamepadMode]: 0 = force gamepad UI on, 1 = leave the player's lines alone, 2 = force off. */
-private fun ensureGameConfig(root: File, gamepadMode: Int) {
+private fun ensureGameConfig(root: File, gamepadMode: Int, preset: GraphicsPreset = GraphicsPreset.UNCHANGED) {
     val defaults = CONFIG_DEFAULTS.also { d ->
+        // The game drops a setting from Config.wtf when it is at the game's own default. A line that is
+        // missing is put back below; with a graphics preset chosen, with the preset's value, not the
+        // launcher's lowest one, so the preset is not partly undone at the launch after it was written.
+        preset.settings().forEach { (name, value) -> if (name in d) d[name] = "\"$value\"" }
         when (gamepadMode) {
             2 -> GAMEPAD_CONFIG_KEYS.forEach { d[it] = "\"0\"" }
             // Leave alone: also never add the lines when they're missing. WoW drops settings that are back at
@@ -1660,7 +1733,7 @@ private fun ensureGameConfig(root: File, gamepadMode: Int) {
     val original = configWtf.readLines().filterNot { it.startsWith("SET ResampleSharpness", ignoreCase = true) }
     val existingKeys = mutableSetOf<String>()
     val updated = original.map { line ->
-        val parts = line.takeIf { it.startsWith("SET ", ignoreCase = true) }?.removePrefix("SET ")?.trim()?.split(" ", limit = 2)
+        val parts = line.takeIf { it.startsWith("SET ", ignoreCase = true) }?.substring(4)?.trim()?.split(" ", limit = 2)
         if (parts?.size != 2) return@map line
         val (key, value) = parts
         existingKeys.add(key)
@@ -1670,7 +1743,7 @@ private fun ensureGameConfig(root: File, gamepadMode: Int) {
             LEGACY_CONFIG_VALUES[key] == value -> "SET $key ${defaults.getValue(key)}"
             else -> line
         }
-    } + defaults.filterKeys { it !in existingKeys }.map { (k, v) -> "SET $k $v" }
+    } + defaults.filterKeys { name -> existingKeys.none { it.equals(name, ignoreCase = true) } }.map { (k, v) -> "SET $k $v" }
 
     if (updated != original) {
         configWtf.writeText(updated.joinToString("\n") + "\n")
