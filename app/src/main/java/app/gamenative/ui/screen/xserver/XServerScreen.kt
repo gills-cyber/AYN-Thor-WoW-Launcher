@@ -110,6 +110,7 @@ import app.gamenative.ui.widget.PerformanceHudView
 import app.gamenative.utils.AssetUtils
 import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.ExitBehavior
+import app.gamenative.utils.LaunchTiming
 import app.gamenative.utils.GameProcessProbe
 import app.gamenative.utils.InstallIdentity
 import app.gamenative.utils.downloader.CoreDriverDownloader
@@ -2050,6 +2051,7 @@ fun XServerScreen(
                                     (window.isApplicationWindow() && !window.name.equals("shell", ignoreCase = true) && !window.className.contains("explorer", ignoreCase = true))
                             if (isGameWindow) {
                                 ExitBehavior.onGameWindowShown()
+                                LaunchTiming.onGameWindowShown(context)
                                 noteGameProcesses()
                                 onWindowMapped?.invoke(context, window)
                             }
@@ -3825,6 +3827,7 @@ private fun setupXEnvironment(
 
     try {
         ExitBehavior.onGameStarted()
+        LaunchTiming.onWineStarting()
         environment.startEnvironmentComponents()
     } catch (e: Exception) {
         Timber.e(e, "Failed to start environment components, cleaning up")

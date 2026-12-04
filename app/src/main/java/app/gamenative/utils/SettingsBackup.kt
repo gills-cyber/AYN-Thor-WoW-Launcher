@@ -45,7 +45,7 @@ object SettingsBackup {
 
     private const val STATE_PREFS = "wow_forever"
     private const val KEY_LAST_AUTO = "last_auto_backup"
-    private const val AUTO_INTERVAL_MS = 24L * 60 * 60 * 1000
+    const val AUTO_INTERVAL_MS = 24L * 60 * 60 * 1000
 
     /** The preference files that are backed up. */
     private val PREF_FILES = listOf("wow_forever", "pad_settings")
@@ -129,19 +129,37 @@ object SettingsBackup {
         return Result(target, gameFiles)
     }
 
-    /** Makes a backup when the last automatic one is older than a day. Never throws: a failed backup must not block a launch. */
-    fun autoBackupIfDue(context: Context, gameRoot: File, flavorDir: String) {
-        runCatching {
-            val prefs = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+    /** After this long without an automatic backup, a launch makes one itself instead of leaving it to the next exit. */
+    const val OVERDUE_MS = 3 * AUTO_INTERVAL_MS
+
+    /**
+     * Makes a backup when the last automatic one is older than [maxAgeMs] (a day by default).
+     * Never throws: a failed backup must not block a launch or an exit.
+     *
+     * It normally runs right after the game has exited, when the game has just saved its settings
+     * and nobody is waiting for a launch. A launch only runs it with [OVERDUE_MS], for a device
+     * where the game never gets to exit normally.
+     *
+     * @return true when a backup was written.
+     */
+    fun autoBackupIfDue(context: Context, gameRoot: File, flavorDir: String, maxAgeMs: Long = AUTO_INTERVAL_MS): Boolean {
+        val prefs = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+        return runCatching {
             val now = System.currentTimeMillis()
             val last = prefs.getLong(KEY_LAST_AUTO, 0L)
-            if (last in 1..now && now - last < AUTO_INTERVAL_MS) return
+            if (last in 1..now && now - last < maxAgeMs) return false
             // Nothing worth keeping before the game has run once.
-            if (!File(File(gameRoot, flavorDir), WTF).isDirectory) return
-            // Recorded before the attempt, so a backup that keeps failing is not retried on every launch.
-            prefs.edit().putLong(KEY_LAST_AUTO, now).apply()
-            create(context, gameRoot, flavorDir, auto = true)
-        }.onFailure { Timber.w(it, "Automatic settings backup failed") }
+            if (!File(File(gameRoot, flavorDir), WTF).isDirectory) return false
+            try {
+                create(context, gameRoot, flavorDir, auto = true)
+            } finally {
+                // Recorded whether it worked or failed, so a backup that keeps failing is not retried at
+                // every launch and exit. Only when the app is ended halfway is nothing recorded, and the
+                // next exit tries again.
+                prefs.edit().putLong(KEY_LAST_AUTO, now).commit()
+            }
+            true
+        }.onFailure { Timber.w(it, "Automatic settings backup failed") }.getOrDefault(false)
     }
 
     /**
