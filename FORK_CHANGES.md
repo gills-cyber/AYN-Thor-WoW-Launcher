@@ -124,9 +124,8 @@ Based on the description in jaredgei/wow-forever-android issue 57 (no code was p
 
 ## 2.7.1.2: faster exit
 
-- After the game's window closes, the app waits for the game to finish before it shuts everything down, so the game can save its settings. That wait had two avoidable parts:
-  - It checked only once a second. It now checks four times a second.
-  - It waited for every program the game had started (voice proxy, crash reporter and the like), not just the game. It now stops waiting as soon as the game's own process has ended, which is the point where its settings are saved. This shortcut is only taken when the game's process was seen running by name first, so a game that merely recreates its window is never mistaken for one that has exited.
-- The launcher shows a line such as "Last exit: the game took 3.2 s to shut down after its window closed", with the programs it did not wait for, so a slow exit can be traced without logs.
-- Nothing is killed earlier than before while the game's own process is still running.
-- Compiled on CI; not yet run on a device.
+- What made exit slow: after Exit Game the app waited for Wine's whole desktop to wind down by itself, which only happens after every helper program the game started has ended, plus Wine's own delay. The existing shortcut for this (watching the process list once the game window closes) never worked for WoW, because it asks a helper that is not started for ARM64 clients.
+- Now, when the game's window closes, the app watches the game's own process through /proc, four times a second. As soon as that process has ended (seen running first, then missing twice in a row), the session is shut down. At that point the game has finished saving, so its settings are not at risk.
+- A game that only recreates its window (for example after a graphics change) keeps its process and is left alone. If the game's process cannot be recognized, nothing changes and exit works as before.
+- The launcher shows a line such as "Last exit: 1.2 s from the game's window closing to shutdown (the game's process ended)", so a slow exit can be traced without logs.
+- An independent review found that the first version of this change would have had no effect; this is the reworked version. Compiled and unit tested on CI; not yet run on a device.

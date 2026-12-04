@@ -110,6 +110,7 @@ import app.gamenative.ui.widget.PerformanceHudView
 import app.gamenative.utils.AssetUtils
 import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.ExitBehavior
+import app.gamenative.utils.GameProcessProbe
 import app.gamenative.utils.InstallIdentity
 import app.gamenative.utils.downloader.CoreDriverDownloader
 import app.gamenative.utils.LsfgQuickMenuHelper
@@ -893,88 +894,43 @@ fun XServerScreen(
 
     fun startExitWatchForUnmappedGameWindow(window: Window) {
         val winHandler = xServerView?.getxServer()?.winHandler ?: return
-        if (exitWatchJob?.isActive == true) return
         val targetExecutable = extractExecutableBasename(
             container.executablePath,
         )
-        if (!windowMatchesExecutable(window, targetExecutable)) return
+        if (targetExecutable.isBlank()) return
+        // Same test as the one that decides a game window has appeared.
+        val isGameWindow = windowMatchesExecutable(window, targetExecutable) ||
+            (window.isApplicationWindow() && !window.name.equals("shell", ignoreCase = true) && !window.className.contains("explorer", ignoreCase = true))
+        if (!isGameWindow) return
+        ExitBehavior.onGameWindowClosed()
+        if (exitWatchJob?.isActive == true) return
 
+        // The game was started without winhandler.exe (ARM64 clients are), so the process list cannot be
+        // asked from inside Wine. /proc shows the same processes.
         exitWatchJob = CoroutineScope(Dispatchers.IO).launch {
-            val allowlist = buildEssentialProcessAllowlist()
-            val previousListener = winHandler.getOnGetProcessInfoListener()
-            val lock = Any()
-            var pendingSnapshot: CompletableDeferred<List<ProcessInfo>?>? = null
-            var currentList = mutableListOf<ProcessInfo>()
-            var expectedCount = 0
-
-            val listener = OnGetProcessInfoListener { index, count, processInfo ->
-                previousListener?.onGetProcessInfo(index, count, processInfo)
-                synchronized(lock) {
-                    val deferred = pendingSnapshot ?: return@synchronized
-                    if (count == 0 && processInfo == null) {
-                        if (!deferred.isCompleted) deferred.complete(null)
-                        return@synchronized
+            val detector = GameProcessProbe.ExitDetector()
+            val startTime = System.currentTimeMillis()
+            while (System.currentTimeMillis() - startTime < EXIT_PROCESS_TIMEOUT_MS) {
+                // Ended only when the game's own process was seen and is now gone twice in a row: it has
+                // finished saving, and its helper programs and Wine's desktop are not worth waiting for.
+                // A game that only recreates its window keeps its process and is left alone.
+                if (detector.onSnapshot(GameProcessProbe.gamePids(targetExecutable))) {
+                    ExitBehavior.recordExit(context, "the game's process ended")
+                    withContext(Dispatchers.Main) {
+                        exit(
+                            winHandler,
+                            frameRating,
+                            container,
+                            appId,
+                            onExit,
+                            navigateBack,
+                            "processes_exited",
+                            ExitBehavior.shouldCloseApp(context),
+                        )
                     }
-                    if (index == 0) {
-                        currentList = mutableListOf()
-                        expectedCount = count
-                    }
-                    if (processInfo != null) {
-                        currentList.add(processInfo)
-                    }
-                    if (currentList.size >= expectedCount && !deferred.isCompleted) {
-                        deferred.complete(currentList.toList())
-                    }
+                    break
                 }
-            }
-
-            winHandler.setOnGetProcessInfoListener(listener)
-            try {
-                val startTime = System.currentTimeMillis()
-                // True once the game's own process has shown up in a snapshot, which proves its name can be matched.
-                var gameSeen = false
-                while (System.currentTimeMillis() - startTime < EXIT_PROCESS_TIMEOUT_MS) {
-                    val deferred = CompletableDeferred<List<ProcessInfo>?>()
-                    synchronized(lock) {
-                        pendingSnapshot = deferred
-                    }
-                    winHandler.listProcesses()
-                    val snapshot = withTimeoutOrNull(EXIT_PROCESS_RESPONSE_TIMEOUT_MS) {
-                        deferred.await()
-                    }
-                    if (snapshot != null) {
-                        val names = snapshot.map { normalizeProcessName(it.name) }
-                        val gameRunning = names.any { it == targetExecutable }
-                        if (gameRunning) gameSeen = true
-                        val lingering = names.filter { !allowlist.contains(it) && it != targetExecutable }
-                        // The session is over when nothing but Wine's own processes is left. It is also over
-                        // when the game's process was there and is now gone: it has finished saving, and its
-                        // helper programs (voice proxy, crash reporter) are not worth waiting for.
-                        val gameGone = gameSeen && !gameRunning
-                        if (gameGone || (!gameRunning && lingering.isEmpty())) {
-                            ExitBehavior.recordExitWait(context, System.currentTimeMillis() - startTime, lingering.distinct())
-                            withContext(Dispatchers.Main) {
-                                exit(
-                                    winHandler,
-                                    frameRating,
-                                    container,
-                                    appId,
-                                    onExit,
-                                    navigateBack,
-                                    "processes_exited",
-                                    ExitBehavior.shouldCloseApp(context),
-                                )
-                            }
-                            break
-                        }
-                    }
-                    delay(EXIT_PROCESS_POLL_INTERVAL_MS)
-                }
-            } finally {
-                winHandler.setOnGetProcessInfoListener(previousListener)
-                synchronized(lock) {
-                    pendingSnapshot = null
-                }
+                delay(EXIT_PROCESS_POLL_INTERVAL_MS)
             }
         }
     }
@@ -1618,6 +1574,7 @@ fun XServerScreen(
         Timber.i("onGuestProgramTerminated")
         // The game ended by itself (Exit Game): close the whole app too when that option is on.
         val closeApp = ExitBehavior.shouldCloseApp(context)
+        if (!isExiting.get()) ExitBehavior.recordExit(context, "Wine shut down by itself")
         exit(xServerView!!.getxServer().winHandler, frameRating, container, appId, onExit, navigateBack, "guest_terminated", closeApp)
     }
     val onForceCloseApp: (AndroidEvent.ForceCloseApp) -> Unit = {
