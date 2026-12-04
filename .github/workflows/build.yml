@@ -62,7 +62,7 @@ jobs:
 
       # Robolectric downloads its Android jars from Maven Central while the tests run. That download
       # fails now and then and takes many tests down with it, so keep the jars between runs and
-      # give the tests one second go (a real test failure fails both times).
+      # retry only download failures (tools/ci-gradle.sh).
       - uses: actions/cache@v4
         with:
           path: ~/.m2/repository/org/robolectric
@@ -70,10 +70,10 @@ jobs:
           restore-keys: robolectric-android-all-
 
       - name: Unit tests
-        run: ./gradlew testModernDebugUnitTest || ./gradlew testModernDebugUnitTest
+        run: tools/ci-gradle.sh testModernDebugUnitTest
 
       - name: Build debug APK
-        run: ./gradlew assembleModernDebug
+        run: tools/ci-gradle.sh assembleModernDebug
 
       - name: Check native libraries are in the APK
         run: |
@@ -85,7 +85,7 @@ jobs:
 
       # The published build: same code, not debuggable, so Android runs it fully optimized.
       - name: Build optimized APK
-        run: ./gradlew assembleModernOptimized
+        run: tools/ci-gradle.sh assembleModernOptimized
 
       - name: Check the optimized APK
         run: |
