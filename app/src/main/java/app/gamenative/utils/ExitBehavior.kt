@@ -41,6 +41,7 @@ object ExitBehavior {
     /** Call when the game process is started. */
     fun onGameStarted() {
         windowShownAt = 0L
+        windowClosedAt = 0L
         lastExitStatus = null
         closeRequested = false
     }
@@ -75,5 +76,41 @@ object ExitBehavior {
         val requested = closeRequested
         closeRequested = false
         return requested
+    }
+
+    private const val KEY_EXIT_WAIT_MS = "last_exit_wait_ms"
+    private const val KEY_EXIT_HOW = "last_exit_how"
+
+    /** When a game window last closed (uptime), 0 = none yet in this session. */
+    @Volatile
+    private var windowClosedAt = 0L
+
+    /** Call when a game window closes. */
+    fun onGameWindowClosed() {
+        windowClosedAt = SystemClock.uptimeMillis()
+    }
+
+    /**
+     * Remembers how long this exit took from the game's window closing to the app starting its own
+     * shutdown, and what ended the wait ([how]). Shown on the launcher, so a slow exit can be traced
+     * without reading logs. Saved at once: the app's process ends moments later.
+     */
+    fun recordExit(context: Context, how: String) {
+        val closedAt = windowClosedAt
+        val waited = if (closedAt == 0L) -1L else SystemClock.uptimeMillis() - closedAt
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_EXIT_WAIT_MS, waited)
+            .putString(KEY_EXIT_HOW, how)
+            .commit()
+    }
+
+    /** "Last exit: 1.2 s from the game's window closing to shutdown (the game's process ended)." or null. */
+    fun lastExitNote(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val waited = prefs.getLong(KEY_EXIT_WAIT_MS, -1L)
+        val how = prefs.getString(KEY_EXIT_HOW, "").orEmpty()
+        if (waited < 0 || how.isEmpty()) return null
+        val seconds = String.format(java.util.Locale.US, "%.1f", waited / 1000.0)
+        return "Last exit: $seconds s from the game's window closing to shutdown ($how)."
     }
 }
