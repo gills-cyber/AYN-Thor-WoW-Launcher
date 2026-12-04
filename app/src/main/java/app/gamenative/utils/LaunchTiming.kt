@@ -80,8 +80,8 @@ object LaunchTiming {
         listOf(preparingMs, settingUpMs, startingMs, slowestStepMs).joinToString("|") + "|" + slowestStep.replace('|', ' ')
 
     /**
-     * "Last launch: 24.3 s from Play to the game's window (preparing 1.8 s, setting up 3.0 s,
-     * Wine and game starting 19.5 s). Slowest preparing step: components, 1.1 s."
+     * "Last launch: 24.3 s from Play to the game's first window (preparing 1.8 s, setting up
+     * 3.0 s, Wine and game starting 19.5 s). Slowest preparing step: components, 1.1 s."
      */
     internal fun format(record: String?): String? {
         val parts = record?.split('|', limit = 5) ?: return null
@@ -91,7 +91,7 @@ object LaunchTiming {
         fun s(ms: Long) = String.format(Locale.US, "%.1f s", ms / 1000.0)
         val slowest = parts[4].takeIf { it.isNotBlank() && slowestMs >= 500 }
             ?.let { " Slowest preparing step: $it, ${s(slowestMs)}." }.orEmpty()
-        return "Last launch: ${s(preparing + settingUp + starting)} from Play to the game's window " +
+        return "Last launch: ${s(preparing + settingUp + starting)} from Play to the game's first window " +
             "(preparing ${s(preparing)}, setting up ${s(settingUp)}, Wine and game starting ${s(starting)}).$slowest"
     }
 }

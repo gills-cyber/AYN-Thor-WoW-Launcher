@@ -13,6 +13,10 @@ import java.io.File
  * Only the game's quality settings are touched. Resolution, render scale and the frame cap are
  * left alone (the launcher handles those elsewhere), and so are texture resolution (already at
  * its highest) and spell density (it changes what a player can see in a fight).
+ *
+ * The presets are for Forever and Retail. The Classic clients have a different Graphics menu (some
+ * of these settings do not exist there), so the launcher does not offer the choice for them.
+ * "Quality" is sized for a handheld: mostly the menu's middle levels, not its top ones.
  */
 enum class GraphicsPreset(val label: String, private val level: Int) {
     UNCHANGED("Unchanged", -1),
@@ -25,37 +29,47 @@ enum class GraphicsPreset(val label: String, private val level: Int) {
     /** The settings of this preset, in the order they are written. Empty for [UNCHANGED]. */
     internal fun settings(): List<Pair<String, String>> {
         if (level < 0) return emptyList()
-        fun pick(battery: Int, balanced: Int, quality: Int) = listOf(battery, balanced, quality)[level].toString()
-        // The game's Graphics menu levels (the menu shows them one higher: 0 here is "1" there).
+        // null = this preset leaves the setting as it is.
+        fun pick(battery: Int?, balanced: Int?, quality: Int?) = listOf(battery, balanced, quality)[level]?.toString()
+        // The game's Graphics menu levels. The three sliders show them one higher (0 here is "1" there);
+        // the others are lists that start at Low or Disabled.
         val menu = listOf(
             "ViewDistance" to pick(0, 3, 5),
             "EnvironmentDetail" to pick(0, 3, 5),
             "GroundClutter" to pick(0, 3, 5),
             "ShadowQuality" to pick(0, 1, 2),
             "LiquidDetail" to pick(0, 1, 2),
-            "ParticleDensity" to pick(1, 3, 4),
+            // Never 0: on some clients that is "Disabled" and hides spell effects.
+            "ParticleDensity" to pick(1, 2, 3),
             "SSAO" to pick(0, 0, 2),
             "DepthEffects" to pick(0, 0, 2),
+            // Fog and secondary lighting are reported as the most expensive settings of this client.
+            // Battery turns them down; the other presets do not raise them.
+            "ComputeEffects" to pick(0, null, null),
+            "LightMode" to pick(0, null, null),
         )
-        // The values the launcher's own defaults spell out directly. They are written after the menu
-        // levels with matching strength, so the two never pull in different directions.
+        // The values the launcher's own defaults spell out directly (CONFIG_DEFAULTS), kept in step with
+        // the levels above as far as is known: ground clutter's top menu level is reported as density
+        // 48, and shadow mode 1 as the middle shadow levels. The far clip values are an estimate.
         val farclip = pick(1200, 2500, 4000)
         val direct = listOf(
             "farclip" to farclip,
             "horizonClip" to farclip,
             "RAIDfarclip" to farclip,
             "RAIDhorizonClip" to farclip,
-            "shadowMode" to pick(0, 1, 2),
-            "groundEffectDensity" to pick(16, 64, 128),
-            // 1 = trilinear, 4 = 8x and 5 = 16x anisotropic: sharper ground and walls at a distance.
-            "textureFilteringMode" to pick(1, 4, 5),
-            // 0 = none, 2 = FXAA high: smooths edges for very little work.
-            "ffxAntiAliasingMode" to pick(0, 2, 2),
+            "shadowMode" to pick(0, 1, 1),
+            "groundEffectDensity" to pick(16, 32, 48),
+            // 3 = 4x and 5 = 16x anisotropic (the game's default): sharper ground and walls at a distance.
+            "textureFilteringMode" to pick(3, 5, 5),
+            // 0 = none. The other presets keep the game's own choice, which can be better than any fixed one.
+            "ffxAntiAliasingMode" to pick(0, null, null),
         )
         // The menu keeps one set for the open world and one for raids and battlegrounds.
-        return menu.map { (name, value) -> "graphics$name" to value } +
-            menu.map { (name, value) -> "raidGraphics$name" to value } +
-            direct
+        return (
+            menu.map { (name, value) -> "graphics$name" to value } +
+                menu.map { (name, value) -> "raidGraphics$name" to value } +
+                direct
+            ).mapNotNull { (name, value) -> value?.let { name to it } }
     }
 
     /**
@@ -75,8 +89,13 @@ enum class GraphicsPreset(val label: String, private val level: Int) {
     companion object {
         private const val PREFS = "wow_forever"
 
+        /** True while a picked preset has not been written into the game's settings yet. */
+        fun isPending(context: Context, game: String): Boolean =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(pendingKey(game), false)
+
         private fun key(game: String) = "graphics_preset_$game"
         private fun pendingKey(game: String) = "graphics_preset_pending_$game"
+        private fun appliedKey(game: String) = "graphics_preset_applied_$game"
 
         /** The preset shown on the launcher for [game] (a WowFlavor name). */
         fun get(context: Context, game: String): GraphicsPreset {
@@ -84,11 +103,16 @@ enum class GraphicsPreset(val label: String, private val level: Int) {
             return entries.firstOrNull { it.name == name } ?: UNCHANGED
         }
 
-        /** Remembers [preset] for [game], to be written into the game's settings at the next launch. */
+        /**
+         * Remembers [preset] for [game], to be written into the game's settings at the next launch.
+         * Stepping through the choices and ending on the preset that was written last does not
+         * write it again, so settings tuned in the game since then are kept.
+         */
         fun set(context: Context, game: String, preset: GraphicsPreset) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            prefs.edit()
                 .putString(key(game), preset.name)
-                .putBoolean(pendingKey(game), preset != UNCHANGED)
+                .putBoolean(pendingKey(game), preset != UNCHANGED && preset.name != prefs.getString(appliedKey(game), null))
                 .apply()
         }
 
@@ -106,7 +130,7 @@ enum class GraphicsPreset(val label: String, private val level: Int) {
                 val updated = preset.applyTo(original)
                 if (updated != original) configWtf.writeText(updated.joinToString("\n") + "\n")
             }
-            prefs.edit().putBoolean(pendingKey(game), false).apply()
+            prefs.edit().putBoolean(pendingKey(game), false).putString(appliedKey(game), preset.name).apply()
         }
     }
 }

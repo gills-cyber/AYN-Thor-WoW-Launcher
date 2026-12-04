@@ -45,13 +45,16 @@ object SettingsBackup {
 
     private const val STATE_PREFS = "wow_forever"
     private const val KEY_LAST_AUTO = "last_auto_backup"
-    const val AUTO_INTERVAL_MS = 24L * 60 * 60 * 1000
+    private const val AUTO_INTERVAL_MS = 24L * 60 * 60 * 1000
 
     /** The preference files that are backed up. */
     private val PREF_FILES = listOf("wow_forever", "pad_settings")
 
     /** Keys that describe this install, not the user's choices: never restored over the current values. */
-    private fun isLocalKey(key: String) = key.startsWith("game_path") || key == KEY_LAST_AUTO
+    private fun isLocalKey(key: String) = key.startsWith("game_path") || key == KEY_LAST_AUTO ||
+        // A measurement of this device, and a graphics preset still waiting to be written: a restore
+        // must neither show another launch's time nor switch a waiting preset on or off.
+        key == "last_launch_timing" || key.startsWith("graphics_preset_pending_")
 
     class Result(val file: File, val gameFiles: Int)
 
@@ -89,6 +92,9 @@ object SettingsBackup {
         val target = File(dir, name)
         val temp = File(dir, "$name.tmp")
         var gameFiles = 0
+        // Leftovers of a backup that was cut short (the app was closed while it ran). Backups are made one
+        // at a time, so no other one can be in progress.
+        dir.listFiles { f -> f.isFile && f.name.startsWith(PREFIX) && f.name.endsWith(".tmp") }?.forEach { it.delete() }
         try {
             ZipOutputStream(temp.outputStream().buffered()).use { zip ->
                 // Speed over size: the automatic backup runs while a launch is waiting.
@@ -129,37 +135,56 @@ object SettingsBackup {
         return Result(target, gameFiles)
     }
 
-    /** After this long without an automatic backup, a launch makes one itself instead of leaving it to the next exit. */
-    const val OVERDUE_MS = 3 * AUTO_INTERVAL_MS
-
     /**
-     * Makes a backup when the last automatic one is older than [maxAgeMs] (a day by default).
-     * Never throws: a failed backup must not block a launch or an exit.
-     *
-     * It normally runs right after the game has exited, when the game has just saved its settings
-     * and nobody is waiting for a launch. A launch only runs it with [OVERDUE_MS], for a device
-     * where the game never gets to exit normally.
+     * Makes a backup when the last automatic one is older than a day.
+     * Never throws: a failed backup must not get in the way of anything.
      *
      * @return true when a backup was written.
      */
-    fun autoBackupIfDue(context: Context, gameRoot: File, flavorDir: String, maxAgeMs: Long = AUTO_INTERVAL_MS): Boolean {
+    fun autoBackupIfDue(context: Context, gameRoot: File, flavorDir: String): Boolean {
         val prefs = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
         return runCatching {
             val now = System.currentTimeMillis()
             val last = prefs.getLong(KEY_LAST_AUTO, 0L)
-            if (last in 1..now && now - last < maxAgeMs) return false
+            if (last in 1..now && now - last < AUTO_INTERVAL_MS) return false
             // Nothing worth keeping before the game has run once.
             if (!File(File(gameRoot, flavorDir), WTF).isDirectory) return false
             try {
                 create(context, gameRoot, flavorDir, auto = true)
             } finally {
-                // Recorded whether it worked or failed, so a backup that keeps failing is not retried at
-                // every launch and exit. Only when the app is ended halfway is nothing recorded, and the
-                // next exit tries again.
+                // Recorded whether it worked or failed, so a backup that keeps failing is tried once a day
+                // only. When the app is ended halfway nothing is recorded, and the next start tries again.
                 prefs.edit().putLong(KEY_LAST_AUTO, now).commit()
             }
             true
         }.onFailure { Timber.w(it, "Automatic settings backup failed") }.getOrDefault(false)
+    }
+
+    @Volatile
+    private var autoBackupThread: Thread? = null
+
+    /**
+     * Starts [autoBackupIfDue] in the background, unless one is still running. Called when the launcher
+     * comes up, so the backup is not part of a launch: the game is not running then, and has saved
+     * its settings when it last exited.
+     */
+    @Synchronized
+    fun startAutoBackup(context: Context, gameRoot: File, flavorDir: String) {
+        if (autoBackupThread?.isAlive == true) return
+        val appContext = context.applicationContext
+        autoBackupThread = Thread({ autoBackupIfDue(appContext, gameRoot, flavorDir) }, "settings-auto-backup").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+            start()
+        }
+    }
+
+    /**
+     * Waits until a backup started by [startAutoBackup] has finished. A launch calls it before it
+     * changes the game's settings files, so the backup never reads a file that is being rewritten.
+     */
+    fun awaitAutoBackup() {
+        autoBackupThread?.join()
     }
 
     /**

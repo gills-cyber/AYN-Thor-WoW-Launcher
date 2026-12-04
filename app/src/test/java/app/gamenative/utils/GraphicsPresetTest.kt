@@ -47,23 +47,40 @@ class GraphicsPresetTest {
     }
 
     @Test
-    fun everyPresetSetsTheSameSettingsOnce() {
-        val names = GraphicsPreset.BATTERY.settings().map { it.first }
-        assertEquals(names.size, names.map { it.lowercase() }.toSet().size)
-        assertEquals(names, GraphicsPreset.BALANCED.settings().map { it.first })
-        assertEquals(names, GraphicsPreset.QUALITY.settings().map { it.first })
-        // Left to the launcher's other code and to the player.
-        for (kept in listOf("RenderScale", "maxFPS", "gxApi", "graphicsTextureResolution", "graphicsSpellDensity")) {
-            assertFalse(names.any { it.equals(kept, ignoreCase = true) })
+    fun presetsSetEachSettingOnceAndLeaveTheRightOnesAlone() {
+        val battery = GraphicsPreset.BATTERY.settings().map { it.first }
+        for (preset in listOf(GraphicsPreset.BATTERY, GraphicsPreset.BALANCED, GraphicsPreset.QUALITY)) {
+            val names = preset.settings().map { it.first }
+            assertEquals(names.size, names.map { it.lowercase() }.toSet().size)
+            // Battery is the widest set; the others only leave settings out.
+            assertTrue(battery.containsAll(names))
+            // Left to the launcher's other code and to the player.
+            for (kept in listOf("RenderScale", "maxFPS", "gxApi", "graphicsTextureResolution", "graphicsSpellDensity", "MSAAQuality")) {
+                assertFalse(names.any { it.equals(kept, ignoreCase = true) })
+            }
+        }
+        // Only Battery turns fog, secondary lighting and edge smoothing down; nothing raises them.
+        for (name in listOf("graphicsComputeEffects", "graphicsLightMode", "ffxAntiAliasingMode")) {
+            assertTrue("SET $name \"0\"" in GraphicsPreset.BATTERY.applyTo(emptyList()))
+            assertFalse(GraphicsPreset.BALANCED.settings().any { it.first == name })
+            assertFalse(GraphicsPreset.QUALITY.settings().any { it.first == name })
         }
     }
 
     @Test
     fun strongerPresetsNeverLowerASetting() {
-        val battery = GraphicsPreset.BATTERY.settings().map { it.second.toInt() }
-        val balanced = GraphicsPreset.BALANCED.settings().map { it.second.toInt() }
-        val quality = GraphicsPreset.QUALITY.settings().map { it.second.toInt() }
-        assertTrue(battery.indices.all { battery[it] <= balanced[it] && balanced[it] <= quality[it] })
+        val battery = GraphicsPreset.BATTERY.settings().toMap()
+        val balanced = GraphicsPreset.BALANCED.settings().toMap()
+        val quality = GraphicsPreset.QUALITY.settings().toMap()
+        for ((name, value) in balanced) {
+            assertTrue(battery.getValue(name).toInt() <= value.toInt())
+            assertTrue(value.toInt() <= quality.getValue(name).toInt())
+        }
+        // Particles are never switched off, and ground clutter never goes past the menu's own top value.
+        for (preset in listOf(battery, balanced, quality)) {
+            assertTrue(preset.getValue("graphicsParticleDensity").toInt() >= 1)
+            assertTrue(preset.getValue("groundEffectDensity").toInt() <= 48)
+        }
         // Never the values the launcher's start-up code treats as leftovers of old versions and resets.
         assertFalse(GraphicsPreset.entries.flatMap { it.settings() }.any { it.first.contains("farclip", true) && it.second == "3000" })
     }

@@ -77,7 +77,6 @@ import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.utils.Net
 import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.ExitBehavior
-import app.gamenative.utils.SettingsBackup
 import com.winlator.container.Container
 import com.winlator.container.ContainerData
 import com.winlator.container.ContainerManager
@@ -108,9 +107,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
 private const val SNACKBAR_SHOW_TIMEOUT_MS = 15_000L
-
-/** How long the end of the app's process may wait for the daily settings backup after the game has exited. */
-private const val EXIT_BACKUP_WAIT_MS = 4_000L
 
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -384,16 +380,6 @@ fun PluviaMain(
                                     navController.popBackStack()
                                 }
                                 val activity = context as? Activity
-                                // The daily settings backup, now that the game has just saved its settings.
-                                // It runs beside the steps below and holds up the end of the process for a
-                                // few seconds at most; a backup cut short is retried at the next exit.
-                                val backup = if (currentRoute == PluviaScreen.XServer.route) {
-                                    CoroutineScope(Dispatchers.IO).launch {
-                                        SettingsBackup.autoBackupIfDue(context, File(GamePath.load(context)), WowFlavor.current.dir)
-                                    }
-                                } else {
-                                    null
-                                }
                                 if (closeApp) {
                                     // "Close app when game exits": close instead of restarting, so the
                                     // device returns to whatever started the launcher. The process is
@@ -404,7 +390,6 @@ fun PluviaMain(
                                     }
                                     activity?.finishAndRemoveTask()
                                     delay(300)
-                                    withTimeoutOrNull(EXIT_BACKUP_WAIT_MS) { backup?.join() }
                                     Runtime.getRuntime().exit(0)
                                 } else if (currentRoute == PluviaScreen.XServer.route) {
                                     // The guest, renderer and driver state from a finished game session
@@ -412,7 +397,6 @@ fun PluviaMain(
                                     // Restart the app process so every launch starts clean.
                                     if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
                                         delay(300)
-                                        withTimeoutOrNull(EXIT_BACKUP_WAIT_MS) { backup?.join() }
                                         AppUtils.restartApplication(activity)
                                     }
                                 }
