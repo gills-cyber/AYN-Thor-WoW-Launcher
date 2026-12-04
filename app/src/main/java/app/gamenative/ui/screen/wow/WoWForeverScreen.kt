@@ -116,6 +116,7 @@ fun WoWForeverScreen(
     var restoreChoices by remember { mutableStateOf<List<File>?>(null) }
     var restoreTarget by remember { mutableStateOf<File?>(null) }
     val freeStorageBytes = remember { HealthMonitor.freeBytes(context.filesDir) }
+    val lastExitNote = remember { ExitBehavior.lastExitNote(context) }
     var gamePath by remember { mutableStateOf(GamePath.load(context)) }
     var files by remember { mutableStateOf(GamePath.Status()) }
     var isLaunching by remember { mutableStateOf(false) }
@@ -469,6 +470,9 @@ fun WoWForeverScreen(
                         SystemMenuHelper.setEnabled(context, it)
                     },
                 )
+                lastExitNote?.let { note ->
+                    Text(text = note, fontSize = 11.sp, color = WowSubtle)
+                }
                 if (freeStorageBytes >= 0) {
                     val freeGb = freeStorageBytes / (1024.0 * 1024.0 * 1024.0)
                     Text(

@@ -223,7 +223,8 @@ private const val ALWAYS_REEXTRACT = false
 private val isExiting = AtomicBoolean(false)
 
 private const val EXIT_PROCESS_TIMEOUT_MS = 30_000L
-private const val EXIT_PROCESS_POLL_INTERVAL_MS = 1_000L
+// Checked often, so the app closes as soon as the game process is gone.
+private const val EXIT_PROCESS_POLL_INTERVAL_MS = 250L
 private const val EXIT_PROCESS_RESPONSE_TIMEOUT_MS = 2_000L
 private const val QUICK_MENU_PROCESS_POLL_INTERVAL_MS = 2_000L
 private const val DEFAULT_FPS_LIMITER_MAX_HZ = 60
@@ -930,6 +931,8 @@ fun XServerScreen(
             winHandler.setOnGetProcessInfoListener(listener)
             try {
                 val startTime = System.currentTimeMillis()
+                // True once the game's own process has shown up in a snapshot, which proves its name can be matched.
+                var gameSeen = false
                 while (System.currentTimeMillis() - startTime < EXIT_PROCESS_TIMEOUT_MS) {
                     val deferred = CompletableDeferred<List<ProcessInfo>?>()
                     synchronized(lock) {
@@ -940,10 +943,16 @@ fun XServerScreen(
                         deferred.await()
                     }
                     if (snapshot != null) {
-                        val hasNonEssential = snapshot.any {
-                            !allowlist.contains(normalizeProcessName(it.name))
-                        }
-                        if (!hasNonEssential) {
+                        val names = snapshot.map { normalizeProcessName(it.name) }
+                        val gameRunning = names.any { it == targetExecutable }
+                        if (gameRunning) gameSeen = true
+                        val lingering = names.filter { !allowlist.contains(it) && it != targetExecutable }
+                        // The session is over when nothing but Wine's own processes is left. It is also over
+                        // when the game's process was there and is now gone: it has finished saving, and its
+                        // helper programs (voice proxy, crash reporter) are not worth waiting for.
+                        val gameGone = gameSeen && !gameRunning
+                        if (gameGone || (!gameRunning && lingering.isEmpty())) {
+                            ExitBehavior.recordExitWait(context, System.currentTimeMillis() - startTime, lingering.distinct())
                             withContext(Dispatchers.Main) {
                                 exit(
                                     winHandler,

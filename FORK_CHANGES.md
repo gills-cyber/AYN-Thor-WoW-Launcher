@@ -121,3 +121,12 @@ Based on the description in jaredgei/wow-forever-android issue 57 (no code was p
 - The addon's version line now lists the patch levels around the installed game version, in case the game was refusing the addon as out of date.
 - The addon writes short lines to chat ("ready", "System press received", "opening the menu directly"), so it is possible to see how far a press gets.
 - The Lua was run against stand-in functions on a PC; not tried in the game.
+
+## 2.7.1.2: faster exit
+
+- After the game's window closes, the app waits for the game to finish before it shuts everything down, so the game can save its settings. That wait had two avoidable parts:
+  - It checked only once a second. It now checks four times a second.
+  - It waited for every program the game had started (voice proxy, crash reporter and the like), not just the game. It now stops waiting as soon as the game's own process has ended, which is the point where its settings are saved. This shortcut is only taken when the game's process was seen running by name first, so a game that merely recreates its window is never mistaken for one that has exited.
+- The launcher shows a line such as "Last exit: the game took 3.2 s to shut down after its window closed", with the programs it did not wait for, so a slow exit can be traced without logs.
+- Nothing is killed earlier than before while the game's own process is still running.
+- Compiled on CI; not yet run on a device.

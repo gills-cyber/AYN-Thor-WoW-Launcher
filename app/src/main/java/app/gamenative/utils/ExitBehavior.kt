@@ -76,4 +76,31 @@ object ExitBehavior {
         closeRequested = false
         return requested
     }
+
+    private const val KEY_EXIT_WAIT_MS = "last_exit_wait_ms"
+    private const val KEY_EXIT_LINGERING = "last_exit_lingering"
+
+    /**
+     * Remembers how long the last exit waited between the game's window closing and its process ending,
+     * and which helper programs were still running then. Shown on the launcher, so slow exits can be
+     * told apart (the game itself shutting down slowly, or the app) without reading logs.
+     * Saved at once: the app's process ends moments later.
+     */
+    fun recordExitWait(context: Context, waitedMs: Long, lingering: List<String>) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_EXIT_WAIT_MS, waitedMs)
+            .putString(KEY_EXIT_LINGERING, lingering.take(5).joinToString(", "))
+            .commit()
+    }
+
+    /** "Last exit: the game took 3.2 s to shut down after its window closed." or null when nothing was recorded. */
+    fun lastExitNote(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val waited = prefs.getLong(KEY_EXIT_WAIT_MS, -1L)
+        if (waited < 0) return null
+        val lingering = prefs.getString(KEY_EXIT_LINGERING, "").orEmpty()
+        val seconds = String.format(java.util.Locale.US, "%.1f", waited / 1000.0)
+        return "Last exit: the game took $seconds s to shut down after its window closed" +
+            (if (lingering.isNotEmpty()) " (not waited for: $lingering)" else "") + "."
+    }
 }
