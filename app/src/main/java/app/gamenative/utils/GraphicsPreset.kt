@@ -89,48 +89,54 @@ enum class GraphicsPreset(val label: String, private val level: Int) {
     companion object {
         private const val PREFS = "wow_forever"
 
-        /** True while a picked preset has not been written into the game's settings yet. */
-        fun isPending(context: Context, game: String): Boolean =
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(pendingKey(game), false)
-
         private fun key(game: String) = "graphics_preset_$game"
-        private fun pendingKey(game: String) = "graphics_preset_pending_$game"
         private fun appliedKey(game: String) = "graphics_preset_applied_$game"
 
-        /** The preset shown on the launcher for [game] (a WowFlavor name). */
-        fun get(context: Context, game: String): GraphicsPreset {
-            val name = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key(game), null)
+        private fun read(context: Context, key: String): GraphicsPreset {
+            val name = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null)
             return entries.firstOrNull { it.name == name } ?: UNCHANGED
         }
 
-        /**
-         * Remembers [preset] for [game], to be written into the game's settings at the next launch.
-         * Stepping through the choices and ending on the preset that was written last does not
-         * write it again, so settings tuned in the game since then are kept.
-         */
+        /** The preset shown on the launcher for [game] (a WowFlavor name). */
+        fun get(context: Context, game: String): GraphicsPreset = read(context, key(game))
+
+        /** The preset that was last written into [game]'s settings, [UNCHANGED] if none ever was. */
+        fun lastWritten(context: Context, game: String): GraphicsPreset = read(context, appliedKey(game))
+
+        /** Remembers [preset] for [game]. It is written into the game's settings at the next launch, see [isPending]. */
         fun set(context: Context, game: String, preset: GraphicsPreset) {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            prefs.edit()
-                .putString(key(game), preset.name)
-                .putBoolean(pendingKey(game), preset != UNCHANGED && preset.name != prefs.getString(appliedKey(game), null))
-                .apply()
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(key(game), preset.name).apply()
         }
+
+        /**
+         * True while the picked preset has not been written into the game's settings yet. Picking
+         * the preset that was written last is not a new pick, so settings tuned in the game since
+         * then are kept; to write it again, launch once with another preset in between.
+         */
+        fun isPending(context: Context, game: String): Boolean {
+            val preset = get(context, game)
+            return preset != UNCHANGED && preset != lastWritten(context, game)
+        }
+
+        /**
+         * The preset whose values are used when a setting that is missing from Config.wtf is put
+         * back: the picked one, or with "Unchanged" picked the one written last, so neither is
+         * partly undone by the launcher's own lowest defaults.
+         */
+        fun forMissingSettings(context: Context, game: String): GraphicsPreset =
+            get(context, game).takeIf { it != UNCHANGED } ?: lastWritten(context, game)
 
         /**
          * Writes a newly picked preset into [configWtf]. Does nothing when no preset is waiting or
          * the file does not exist yet (the preset then waits for the next launch).
          */
         fun applyPending(context: Context, game: String, configWtf: File) {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            if (!prefs.getBoolean(pendingKey(game), false)) return
+            if (!isPending(context, game) || !configWtf.isFile) return
             val preset = get(context, game)
-            if (preset != UNCHANGED) {
-                if (!configWtf.isFile) return
-                val original = configWtf.readLines()
-                val updated = preset.applyTo(original)
-                if (updated != original) configWtf.writeText(updated.joinToString("\n") + "\n")
-            }
-            prefs.edit().putBoolean(pendingKey(game), false).putString(appliedKey(game), preset.name).apply()
+            val original = configWtf.readLines()
+            val updated = preset.applyTo(original)
+            if (updated != original) configWtf.writeText(updated.joinToString("\n") + "\n")
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(appliedKey(game), preset.name).apply()
         }
     }
 }

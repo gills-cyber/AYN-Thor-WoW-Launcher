@@ -292,6 +292,7 @@ fun WoWForeverScreen(
         if (checkFiles() && files.hasStorageAccess && !isLaunching) {
             SettingsBackup.startAutoBackup(context, File(gamePath), FLAVOR_DIR)
         }
+        graphicsPending = GraphicsPreset.isPending(context, flavor.name)
         isLaunching = false
         statusText = READY_STATUS
         if (versionStatus == null && !WoWLauncherState.shouldAutoLaunch) {
@@ -491,7 +492,7 @@ fun WoWForeverScreen(
                 if (graphicsPending && !flavor.isClassic) {
                     Text(
                         text = "Graphics: ${graphicsPreset.label} is written into the game's settings at the next launch, once. " +
-                            "What you change in the game's Graphics menu after that is kept.",
+                            "After that the game's Graphics menu is yours to change.",
                         fontSize = 11.sp,
                         color = WowSubtle,
                         textAlign = TextAlign.Center,
@@ -1547,15 +1548,18 @@ private fun prepareLaunch(context: Context, gameRoot: File, gpu: GpuProfile, onS
 
     check(File(gameRoot, BUILD_INFO).exists()) { "Missing $BUILD_INFO in $gameRoot. Copy it from your WoW install." }
     try {
+        // The daily settings backup starts when the launcher comes up, not here. If it is still running,
+        // it finishes before the pad and game settings are changed below (or is left behind after a while).
+        if (SettingsBackup.isAutoBackupRunning()) {
+            onStatus("Finishing the settings backup...")
+            if (!SettingsBackup.awaitAutoBackup()) Timber.w("Settings backup still running, launching without waiting for it")
+            LaunchTiming.step("waiting for the settings backup")
+        }
         PadSettings.init(context)
         PadSettings.launchProfile(WowFlavor.current.name).takeIf { it > 0 }?.let { PadSettings.loadProfile(it) }
         PadSettings.set(PadSettings.R3_TOGGLE, ButtonPad.r3Toggle(context, WowFlavor.current))
-        // The daily settings backup starts when the launcher comes up, not here. If it is still running,
-        // it finishes before the game's settings files are changed below.
-        SettingsBackup.awaitAutoBackup()
-        LaunchTiming.step("waiting for the settings backup")
         // The presets are not offered for the Classic clients (a different Graphics menu).
-        val preset = if (WowFlavor.current.isClassic) GraphicsPreset.UNCHANGED else GraphicsPreset.get(context, WowFlavor.current.name)
+        val preset = if (WowFlavor.current.isClassic) GraphicsPreset.UNCHANGED else GraphicsPreset.forMissingSettings(context, WowFlavor.current.name)
         ensureGameConfig(gameRoot, if (ButtonPad.forceGamepadUi(context, WowFlavor.current)) 0 else 1, preset)
         applyFpsCap(context, gameRoot)
         if (!WowFlavor.current.isClassic) {
@@ -1729,7 +1733,7 @@ private fun ensureGameConfig(root: File, gamepadMode: Int, preset: GraphicsPrese
     val original = configWtf.readLines().filterNot { it.startsWith("SET ResampleSharpness", ignoreCase = true) }
     val existingKeys = mutableSetOf<String>()
     val updated = original.map { line ->
-        val parts = line.takeIf { it.startsWith("SET ", ignoreCase = true) }?.removePrefix("SET ")?.trim()?.split(" ", limit = 2)
+        val parts = line.takeIf { it.startsWith("SET ", ignoreCase = true) }?.substring(4)?.trim()?.split(" ", limit = 2)
         if (parts?.size != 2) return@map line
         val (key, value) = parts
         existingKeys.add(key)
