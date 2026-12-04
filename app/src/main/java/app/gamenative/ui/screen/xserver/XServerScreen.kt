@@ -513,6 +513,8 @@ fun XServerScreen(
     var win32AppWorkarounds: Win32AppWorkarounds? by remember { mutableStateOf(null) }
     var physicalControllerHandler: PhysicalControllerHandler? by remember { mutableStateOf(null) }
     var exitWatchJob: Job? by remember { mutableStateOf(null) }
+    // Process ids recognized as the game during this session.
+    val knownGamePids = remember { java.util.concurrent.ConcurrentHashMap.newKeySet<Int>() }
     val keyboardEscMenuHandler = remember(scope) { KeyboardEscMenuHandler(scope) }
 
     DisposableEffect(Unit) {
@@ -892,6 +894,15 @@ fun XServerScreen(
         clearOverlayPauseState()
     }
 
+    /** Notes the game's process ids while its window is up, so the exit watch knows the game was running. */
+    fun noteGameProcesses() {
+        val targetExecutable = extractExecutableBasename(container.executablePath)
+        if (targetExecutable.isBlank()) return
+        CoroutineScope(Dispatchers.IO).launch {
+            GameProcessProbe.gamePids(targetExecutable)?.let { knownGamePids.addAll(it) }
+        }
+    }
+
     fun startExitWatchForUnmappedGameWindow(window: Window) {
         val winHandler = xServerView?.getxServer()?.winHandler ?: return
         val targetExecutable = extractExecutableBasename(
@@ -908,14 +919,22 @@ fun XServerScreen(
         // The game was started without winhandler.exe (ARM64 clients are), so the process list cannot be
         // asked from inside Wine. /proc shows the same processes.
         exitWatchJob = CoroutineScope(Dispatchers.IO).launch {
-            val detector = GameProcessProbe.ExitDetector()
+            val detector = GameProcessProbe.ExitDetector(seenBefore = knownGamePids.isNotEmpty())
             val startTime = System.currentTimeMillis()
             while (System.currentTimeMillis() - startTime < EXIT_PROCESS_TIMEOUT_MS) {
                 // Ended only when the game's own process was seen and is now gone twice in a row: it has
                 // finished saving, and its helper programs and Wine's desktop are not worth waiting for.
                 // A game that only recreates its window keeps its process and is left alone.
-                if (detector.onSnapshot(GameProcessProbe.gamePids(targetExecutable))) {
+                // A process recognized earlier stays "running" for as long as it exists at all, even if
+                // its command line can no longer be read (its main thread ended, others still work).
+                val snapshot = GameProcessProbe.gamePids(targetExecutable)?.let { current ->
+                    knownGamePids.addAll(current)
+                    current + knownGamePids.filter { GameProcessProbe.isAlive(it) }
+                }
+                if (detector.onSnapshot(snapshot)) {
                     ExitBehavior.recordExit(context, "the game's process ended")
+                    // The game ran and ended by itself: a normal exit, as far as closing the app goes.
+                    ExitBehavior.onGameTerminated(0)
                     withContext(Dispatchers.Main) {
                         exit(
                             winHandler,
@@ -2031,6 +2050,7 @@ fun XServerScreen(
                                     (window.isApplicationWindow() && !window.name.equals("shell", ignoreCase = true) && !window.className.contains("explorer", ignoreCase = true))
                             if (isGameWindow) {
                                 ExitBehavior.onGameWindowShown()
+                                noteGameProcesses()
                                 onWindowMapped?.invoke(context, window)
                             }
                         }

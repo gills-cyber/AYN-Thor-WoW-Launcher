@@ -48,11 +48,31 @@ object GameProcessProbe {
     }
 
     /**
+     * True while the process [pid] still exists in any form that could write: its entry in /proc is
+     * there and it is not a finished process waiting to be collected. A process whose main thread has
+     * ended but whose other threads still run counts as alive.
+     */
+    fun isAlive(pid: Int): Boolean {
+        val stat = runCatching { File("/proc/$pid/stat").readText() }.getOrNull() ?: return false
+        return isAliveStat(stat)
+    }
+
+    /** [stat] is the text of /proc/<pid>/stat: "pid (name) state ppid ... num_threads ...". */
+    fun isAliveStat(stat: String): Boolean {
+        // The name can contain spaces and brackets, so count fields from the last ")".
+        val fields = stat.substringAfterLast(')', "").trim().split(' ')
+        val state = fields.getOrNull(0)?.takeIf { it.isNotEmpty() } ?: return false
+        if (state != "Z" && state != "X") return true
+        // Field 20 of the file is the thread count: index 17 after the name.
+        return (fields.getOrNull(17)?.toIntOrNull() ?: 1) > 1
+    }
+
+    /**
      * Decides from successive snapshots when the game has ended: it must have been seen running first
      * (which proves it can be recognized at all), and then be absent [missesNeeded] times in a row.
      */
-    class ExitDetector(private val missesNeeded: Int = 2) {
-        var seen = false
+    class ExitDetector(private val missesNeeded: Int = 2, seenBefore: Boolean = false) {
+        var seen = seenBefore
             private set
         private var misses = 0
 

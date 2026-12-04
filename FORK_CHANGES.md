@@ -126,6 +126,7 @@ Based on the description in jaredgei/wow-forever-android issue 57 (no code was p
 
 - What made exit slow: after Exit Game the app waited for Wine's whole desktop to wind down by itself, which only happens after every helper program the game started has ended, plus Wine's own delay. The existing shortcut for this (watching the process list once the game window closes) never worked for WoW, because it asks a helper that is not started for ARM64 clients.
 - Now, when the game's window closes, the app watches the game's own process through /proc, four times a second. As soon as that process has ended (seen running first, then missing twice in a row), the session is shut down. At that point the game has finished saving, so its settings are not at risk.
+- The game's process is noted when its window appears, and it counts as running for as long as it exists in any form that could still write.
 - A game that only recreates its window (for example after a graphics change) keeps its process and is left alone. If the game's process cannot be recognized, nothing changes and exit works as before.
 - The launcher shows a line such as "Last exit: 1.2 s from the game's window closing to shutdown (the game's process ended)", so a slow exit can be traced without logs.
 - An independent review found that the first version of this change would have had no effect; this is the reworked version. Compiled and unit tested on CI; not yet run on a device.

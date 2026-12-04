@@ -51,4 +51,24 @@ class GameProcessProbeTest {
         assertFalse(detector.onSnapshot(null))
         assertTrue(detector.onSnapshot(emptySet()))
     }
+
+    @Test
+    fun aGameSeenEarlierInTheSessionCountsAsSeen() {
+        val detector = GameProcessProbe.ExitDetector(seenBefore = true)
+        assertFalse(detector.onSnapshot(emptySet()))
+        assertTrue(detector.onSnapshot(emptySet()))
+    }
+
+    @Test
+    fun readsProcessStateFromStat() {
+        val rest = " 1 1 1 0 -1 4194560 100 0 0 0 5 3 0 0 20 0 THREADS 0 1234 100000 200"
+        fun stat(state: String, threads: Int) = "4321 (Wow (x) y.exe) $state" + rest.replace("THREADS", threads.toString())
+        assertTrue(GameProcessProbe.isAliveStat(stat("S", 40)))
+        assertTrue(GameProcessProbe.isAliveStat(stat("R", 1)))
+        // Finished and waiting to be collected.
+        assertFalse(GameProcessProbe.isAliveStat(stat("Z", 1)))
+        // Main thread ended, other threads still running.
+        assertTrue(GameProcessProbe.isAliveStat(stat("Z", 3)))
+        assertFalse(GameProcessProbe.isAliveStat(""))
+    }
 }
