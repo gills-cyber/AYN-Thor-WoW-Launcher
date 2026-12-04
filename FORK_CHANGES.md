@@ -1,4 +1,4 @@
-# Changes in this fork (2.7.0.1)
+# Changes in this fork
 
 Stability fixes on top of upstream v2.7.0. None of these could be tested on a device before
 release; they come from reading the source.
@@ -130,3 +130,12 @@ Based on the description in jaredgei/wow-forever-android issue 57 (no code was p
 - A game that only recreates its window (for example after a graphics change) keeps its process and is left alone. If the game's process cannot be recognized, nothing changes and exit works as before.
 - The launcher shows a line such as "Last exit: 1.2 s from the game's window closing to shutdown (the game's process ended)", so a slow exit can be traced without logs.
 - An independent review found that the first version of this change would have had no effect; this is the reworked version. Compiled and unit tested on CI; not yet run on a device.
+
+## 2.7.1.3: fixes from the master QA
+
+Two independent reviews of the whole fork found no blocking problem. Fixed from their findings:
+
+- A game that finished starting while the app was briefly not in front (a system dialog, the notification shade) was paused at once, and coming back within a second and a half did not resume it, leaving it stopped behind "Launching game". Coming back now resumes it.
+- A release can only be published from the main branch, and CI checks that the published APK carries the fork's fixed signing key, not just the same key as the debug build.
+- Known and left as is: published APKs are signed with the key that is in this repository (as upstream's debug builds are), so the signature does not prove who built an APK. Only install APKs from this repository's releases page or the in-app updater.
+- Compiled on CI; not yet run on a device.

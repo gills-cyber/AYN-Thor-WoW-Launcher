@@ -227,8 +227,11 @@ class MainActivity : ComponentActivity() {
             Timber.d("Game pause cancelled: app returned within the grace period")
         }
 
-        // Resume game according to the active suspend policy.
-        if (!pauseWasPending && hasReadyGameLifecycleState("resume")) {
+        // Resume game according to the active suspend policy. A cancelled pause normally leaves nothing
+        // to resume, but the game may have been stopped anyway: a game that finishes starting while the
+        // app is briefly not in front is paused at once, without waiting for the delayed pause.
+        val gameIsStopped = com.winlator.core.ProcessHelper.isPauseActive()
+        if ((!pauseWasPending || gameIsStopped) && hasReadyGameLifecycleState("resume")) {
             when {
                 PluviaApp.isNeverSuspendMode() -> {
                     Timber.d("Game resume skipped due to suspend policy=never")
