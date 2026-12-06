@@ -157,3 +157,11 @@ Two independent reviews of the whole fork found no blocking problem. Fixed from 
 - This uses the touchscreen mode the game session already had (the in-game menu's touchscreen switch); the launcher now turns it on at launch. Gestures changed in the game's own touch settings are kept (with the pointer made visible). The launcher switch wins over the in-game touchscreen and "disable mouse" switches at each launch. Switching it off on the launcher brings back the touchpad behaviour at the next launch.
 - An independent review found no blocker; from it, the extra multi-finger gestures were turned off and kept gestures always show the pointer.
 - Compiled and unit tested on CI; not yet run on a device.
+
+## 2.7.1.6: quicker typing on the pad keyboard
+
+- **The key goes to the game first.** On each key press the pad keyboard used to vibrate and open its letter pop-up before sending the key. Both are calls into the Android system that can take several milliseconds each on a busy device, and the pop-up added and later removed a whole window for every key. The key is now sent the moment the finger lands; vibration and pop-up follow.
+- **The letter pop-ups are reused.** Two pop-up windows are kept while typing and only moved and refilled, instead of a new window per key. They are taken down after 3 seconds without typing and when the keyboard closes.
+- **Shift, Ctrl, Alt and Caps no longer re-draw the whole keyboard.** Only keys whose label or colour changes are updated.
+- What is left is the game itself: it reads keys once per frame, so at the 60 fps cap a letter shows up to one or two frames (about 17 to 33 ms) after the key, plus the time to draw that frame. Nothing was changed there.
+- Not yet run on a device.

@@ -62,6 +62,17 @@ class ExternalOnScreenKeyboardView(
     private val previews = mutableMapOf<KeySpec, PopupWindow>()
     private val previewHides = mutableMapOf<KeySpec, Runnable>()
     private val repeatHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    /** Reusable pop-up windows. Two are enough for typing with both thumbs at once; a third key in flight reuses the oldest. */
+    private val previewPool = ArrayList<Preview>(MAX_PREVIEWS)
+
+    /** Takes the pop-up windows down after a while without typing, so no idle window is left on screen. */
+    private val releasePreviews: Runnable = object : Runnable {
+        override fun run() {
+            // A key still held keeps its pop-up; look again later.
+            if (previews.isEmpty()) hideAllPreviews() else repeatHandler.postDelayed(this, PREVIEW_KEEP_MS)
+        }
+    }
+
     private val repeatTasks = mutableMapOf<XKeycode, Runnable>()
     private val pressedAt = mutableMapOf<XKeycode, Long>()
     private var lastShiftTapAt = 0L
@@ -246,16 +257,18 @@ class ExternalOnScreenKeyboardView(
                 typeface = theme.typeface
                 text = spec.normalLabel
                 background = createKeyBackground(normal = true)
+                tag = FACE_NORMAL
                 setPadding(0, 0, 0, 0)
                 layoutParams = LayoutParams(0, height, spec.weight).apply {
                     setMargins(margin, margin, margin, margin)
                 }
                 setOnTouchListener { view, event ->
+                    handleKeyTouch(spec, event, this)
+                    // The key has already gone to the game. The vibration is a call into the system that
+                    // can take several milliseconds on a busy device, so it comes after, never before.
                     if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                        // Same tap feedback as the pad buttons.
                         view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     }
-                    handleKeyTouch(spec, event, this)
                     false
                 }
             }
@@ -270,8 +283,9 @@ class ExternalOnScreenKeyboardView(
     private fun handleKeyTouch(spec: KeySpec, event: MotionEvent, button: Button) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (spec.action == Action.INPUT && PadSettings.bool(PadSettings.KB_POPUP)) showPreview(spec, button)
+                // Send the key first: the pop-up is only decoration and must never hold the key back.
                 onKeyDown(spec)
+                if (spec.action == Action.INPUT && PadSettings.bool(PadSettings.KB_POPUP)) showPreview(spec, button)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 hidePreview(spec)
@@ -281,45 +295,92 @@ class ExternalOnScreenKeyboardView(
     }
 
 
+    /**
+     * A pop-up window kept for reuse. Adding and removing a window on every tap costs calls into the
+     * window manager (and a new surface) each time, which slowed typing down; a kept window is only
+     * moved, filled and shown or hidden.
+     */
+    private class Preview(val popup: PopupWindow, val text: TextView) {
+        var spec: KeySpec? = null
+    }
+
     private fun showPreview(spec: KeySpec, button: Button) {
-        dropPreview(spec)
         try {
             val label = button.text?.toString().orEmpty()
             if (label.isEmpty()) return
+            if (!button.isAttachedToWindow) return
             val density = resources.displayMetrics.density
             val w = (button.width + 12 * density).toInt()
             val h = (button.height + 4 * density).toInt()
+            val loc = IntArray(2)
+            button.getLocationOnScreen(loc)
+            val x = loc[0] - (w - button.width) / 2
+            val y = loc[1] - h - (4 * density).toInt()
+
+            val preview = previewFor(spec)
+            preview.spec = spec
+            previewHides.remove(spec)?.let { repeatHandler.removeCallbacks(it) }
+            preview.text.text = label
+            preview.text.visibility = View.VISIBLE
+            if (preview.popup.isShowing) {
+                preview.popup.update(x, y, w, h)
+            } else {
+                preview.popup.width = w
+                preview.popup.height = h
+                preview.popup.showAtLocation(button, Gravity.NO_GRAVITY, x, y)
+            }
+            previews[spec] = preview.popup
+            repeatHandler.removeCallbacks(releasePreviews)
+            repeatHandler.postDelayed(releasePreviews, PREVIEW_KEEP_MS)
+        } catch (_: Throwable) {
+            // A missing preview must never stop the key from typing.
+        }
+    }
+
+    /** The window already showing this key, else a free one, else a new one, else the oldest. */
+    private fun previewFor(spec: KeySpec): Preview {
+        previewPool.firstOrNull { it.spec == spec }?.let { return it }
+        previewPool.firstOrNull { it.spec == null }?.let { return it }
+        if (previewPool.size < MAX_PREVIEWS) {
+            val density = resources.displayMetrics.density
             val text = TextView(context).apply {
-                this.text = label
                 gravity = Gravity.CENTER
                 setTextColor(theme.text)
                 setTextSize(26f)
                 typeface = theme.typeface
                 background = theme.buttonBackground(density, 10f, active = true)
             }
-            val popup = PopupWindow(text, w, h, false).apply {
+            val popup = PopupWindow(text, 1, 1, false).apply {
                 isTouchable = false
                 isClippingEnabled = false
+                // No window animation: the pop-up should be there the moment the key is.
+                animationStyle = 0
             }
-            val loc = IntArray(2)
-            button.getLocationOnScreen(loc)
-            val x = loc[0] - (w - button.width) / 2
-            val y = loc[1] - h - (4 * density).toInt()
-            popup.showAtLocation(button, Gravity.NO_GRAVITY, x, y)
-            previews[spec] = popup
-        } catch (_: Throwable) {
-            // A missing preview must never stop the key from typing.
+            return Preview(popup, text).also { previewPool += it }
         }
+        // Every window is busy (fast typing with both thumbs): take the oldest one.
+        val oldest = previewPool.removeAt(0)
+        oldest.spec?.let { old ->
+            previewHides.remove(old)?.let { repeatHandler.removeCallbacks(it) }
+            previews.remove(old)
+        }
+        oldest.spec = null
+        previewPool += oldest
+        return oldest
     }
 
     /** Lets go of the pop-up after a short hold, so a quick tap is still readable. */
     private fun hidePreview(spec: KeySpec) {
-        val popup = previews[spec] ?: return
+        if (previews[spec] == null) return
         val hold = PadSettings.int(PadSettings.KB_POPUP_MS).toLong()
         val hide = Runnable {
             previewHides.remove(spec)
-            if (previews[spec] === popup) previews.remove(spec)
-            try { popup.dismiss() } catch (_: Throwable) {}
+            previews.remove(spec)
+            previewPool.firstOrNull { it.spec == spec }?.let {
+                it.spec = null
+                // Hidden, not dismissed: the window stays for the next key (see [releasePreviews]).
+                it.text.visibility = View.INVISIBLE
+            }
         }
         previewHides.remove(spec)?.let { repeatHandler.removeCallbacks(it) }
         if (hold <= 0L) hide.run() else {
@@ -328,17 +389,13 @@ class ExternalOnScreenKeyboardView(
         }
     }
 
-    /** Drops the pop-up for a key at once (used when the same key is pressed again). */
-    private fun dropPreview(spec: KeySpec) {
-        previewHides.remove(spec)?.let { repeatHandler.removeCallbacks(it) }
-        previews.remove(spec)?.let { try { it.dismiss() } catch (_: Throwable) {} }
-    }
-
     private fun hideAllPreviews() {
+        repeatHandler.removeCallbacks(releasePreviews)
         previewHides.values.forEach { repeatHandler.removeCallbacks(it) }
         previewHides.clear()
-        previews.values.forEach { try { it.dismiss() } catch (_: Throwable) {} }
         previews.clear()
+        previewPool.forEach { try { it.popup.dismiss() } catch (_: Throwable) {} }
+        previewPool.clear()
     }
 
     private fun onKeyDown(spec: KeySpec) {
@@ -455,11 +512,11 @@ class ExternalOnScreenKeyboardView(
                     ShiftState.ALT -> "Alt"
                     ShiftState.CAPS -> "Caps"
                 }
-                button.text = label
-                button.background = when (shiftState) {
-                    ShiftState.OFF -> createKeyBackground(normal = true)
-                    ShiftState.ON, ShiftState.CTRL, ShiftState.ALT -> createKeyBackground(highlight = true)
-                    ShiftState.CAPS -> createKeyBackground(highlight = true, strong = true)
+                setLabel(button, label)
+                when (shiftState) {
+                    ShiftState.OFF -> setFace(button, FACE_NORMAL)
+                    ShiftState.ON, ShiftState.CTRL, ShiftState.ALT -> setFace(button, FACE_HIGHLIGHT)
+                    ShiftState.CAPS -> setFace(button, FACE_STRONG)
                 }
                 return@forEach
             }
@@ -470,8 +527,25 @@ class ExternalOnScreenKeyboardView(
                 else -> false
             }
 
-            button.text = if (showShifted && spec.shiftedLabel != null) spec.shiftedLabel else spec.normalLabel
-            button.background = createKeyBackground(normal = true)
+            setLabel(button, if (showShifted && spec.shiftedLabel != null) spec.shiftedLabel else spec.normalLabel)
+            setFace(button, FACE_NORMAL)
+        }
+    }
+
+    // Changing the Shift state used to give all ~40 keys new text and new drawables, which re-laid out
+    // the whole keyboard right after the key was typed. Only keys whose label or face changes are touched.
+
+    private fun setLabel(button: Button, label: String) {
+        if (button.text?.toString() != label) button.text = label
+    }
+
+    private fun setFace(button: Button, face: Int) {
+        if (button.tag == face) return
+        button.tag = face
+        button.background = when (face) {
+            FACE_HIGHLIGHT -> createKeyBackground(highlight = true)
+            FACE_STRONG -> createKeyBackground(highlight = true, strong = true)
+            else -> createKeyBackground(normal = true)
         }
     }
 
@@ -522,6 +596,8 @@ class ExternalOnScreenKeyboardView(
         if (changedView === this && visibility == VISIBLE && built) {
             buildLayout()
             refreshLabels()
+        } else if (visibility != VISIBLE && built) {
+            hideAllPreviews()
         }
     }
 
@@ -550,5 +626,15 @@ class ExternalOnScreenKeyboardView(
             addState(intArrayOf(android.R.attr.state_pressed), theme.buttonBackground(density, 8f, active = true))
             addState(intArrayOf(), face)
         }
+    }
+
+    private companion object {
+        const val MAX_PREVIEWS = 2
+        const val FACE_NORMAL = 0
+        const val FACE_HIGHLIGHT = 1
+        const val FACE_STRONG = 2
+
+        /** How long the pop-up windows are kept after the last key, ready for the next one. */
+        const val PREVIEW_KEEP_MS = 3000L
     }
 }
