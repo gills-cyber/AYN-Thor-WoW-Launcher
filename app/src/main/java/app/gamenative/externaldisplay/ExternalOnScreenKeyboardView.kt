@@ -284,8 +284,10 @@ class ExternalOnScreenKeyboardView(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 // Send the key first: the pop-up is only decoration and must never hold the key back.
+                // Its label is read before, because a one-shot Shift is let go (and the labels change) on the key.
+                val label = button.text?.toString().orEmpty()
                 onKeyDown(spec)
-                if (spec.action == Action.INPUT && PadSettings.bool(PadSettings.KB_POPUP)) showPreview(spec, button)
+                if (spec.action == Action.INPUT && PadSettings.bool(PadSettings.KB_POPUP)) showPreview(spec, button, label)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 hidePreview(spec)
@@ -304,9 +306,8 @@ class ExternalOnScreenKeyboardView(
         var spec: KeySpec? = null
     }
 
-    private fun showPreview(spec: KeySpec, button: Button) {
+    private fun showPreview(spec: KeySpec, button: Button, label: String) {
         try {
-            val label = button.text?.toString().orEmpty()
             if (label.isEmpty()) return
             if (!button.isAttachedToWindow) return
             val density = resources.displayMetrics.density
@@ -358,8 +359,10 @@ class ExternalOnScreenKeyboardView(
             }
             return Preview(popup, text).also { previewPool += it }
         }
-        // Every window is busy (fast typing with both thumbs): take the oldest one.
-        val oldest = previewPool.removeAt(0)
+        // Every window is busy (fast typing with both thumbs): take one whose key was already let go,
+        // else the oldest, so a key still under a finger keeps its pop-up where possible.
+        val index = previewPool.indexOfFirst { p -> p.spec?.let { it in previewHides } == true }.takeIf { it >= 0 } ?: 0
+        val oldest = previewPool.removeAt(index)
         oldest.spec?.let { old ->
             previewHides.remove(old)?.let { repeatHandler.removeCallbacks(it) }
             previews.remove(old)
