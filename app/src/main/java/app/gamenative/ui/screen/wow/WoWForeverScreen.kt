@@ -68,6 +68,7 @@ import app.gamenative.utils.LaunchTiming
 import com.winlator.core.AppUtils
 import app.gamenative.utils.SettingsBackup
 import app.gamenative.utils.SystemMenuHelper
+import app.gamenative.utils.TouchClicks
 import app.gamenative.utils.HealthMonitor
 import app.gamenative.utils.StorageUtils
 import app.gamenative.utils.renderReleaseNotes
@@ -113,6 +114,7 @@ fun WoWForeverScreen(
     var fpsCap by remember { mutableStateOf(FpsCap.get(context, flavor)) }
     var closeOnExit by remember { mutableStateOf(ExitBehavior.isEnabled(context)) }
     var systemHelper by remember { mutableStateOf(SystemMenuHelper.isEnabled(context)) }
+    var touchClicks by remember { mutableStateOf(TouchClicks.isEnabled(context, flavor.name)) }
     var backupBusy by remember { mutableStateOf(false) }
     var backupNote by remember { mutableStateOf<String?>(null) }
     var restoreChoices by remember { mutableStateOf<List<File>?>(null) }
@@ -224,6 +226,7 @@ fun WoWForeverScreen(
         buttonPad = ButtonPad.isEnabled(context, selected)
         forceGamepadUi = ButtonPad.forceGamepadUi(context, selected)
         r3Toggle = ButtonPad.r3Toggle(context, selected)
+        touchClicks = TouchClicks.isEnabled(context, selected.name)
         fpsCap = FpsCap.get(context, selected)
         graphicsPreset = GraphicsPreset.get(context, selected.name)
         graphicsPending = GraphicsPreset.isPending(context, selected.name)
@@ -481,6 +484,11 @@ fun WoWForeverScreen(
                     onSystemHelper = {
                         systemHelper = it
                         SystemMenuHelper.setEnabled(context, it)
+                    },
+                    touchClicks = touchClicks,
+                    onTouchClicks = {
+                        touchClicks = it
+                        TouchClicks.setEnabled(context, flavor.name, it)
                     },
                     graphicsPreset = graphicsPreset.takeUnless { flavor.isClassic },
                     onGraphicsPreset = {
@@ -1213,6 +1221,8 @@ private fun LaunchSwitches(
     onCloseOnExit: (Boolean) -> Unit,
     systemHelper: Boolean,
     onSystemHelper: (Boolean) -> Unit,
+    touchClicks: Boolean,
+    onTouchClicks: (Boolean) -> Unit,
     graphicsPreset: GraphicsPreset?,
     onGraphicsPreset: (GraphicsPreset) -> Unit,
 ) {
@@ -1234,6 +1244,7 @@ private fun LaunchSwitches(
         Item("R3 toggles mouse / camera", r3Toggle, onR3Toggle)
         Item("Close app when game exits", closeOnExit, onCloseOnExit)
         Item("System button helper", systemHelper, onSystemHelper)
+        Item("Tap screen to click", touchClicks, onTouchClicks)
         // Tap to step through the choices. "Game's own" leaves WoW's frame rate settings alone.
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1615,6 +1626,7 @@ private fun prepareLaunch(context: Context, gameRoot: File, gpu: GpuProfile, onS
         if (ButtonPad.isEnabled(context, WowFlavor.current)) Container.EXTERNAL_DISPLAY_MODE_BUTTONS
         else Container.EXTERNAL_DISPLAY_MODE_OFF,
     )
+    TouchClicks.applyTo(context, container, WowFlavor.current.name)
     container.saveData()
     LaunchTiming.step("container setup")
     return CONTAINER_ID
