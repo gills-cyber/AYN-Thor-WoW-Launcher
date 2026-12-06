@@ -19,7 +19,9 @@ import com.winlator.container.Container
  * - drag: hold the left button (drag an item, turn the camera)
  * - two-finger tap: right click; pinch: zoom (mouse wheel)
  * - no double-tap, so two quick taps on two buttons stay two single clicks
- * - the pointer stays visible, for the sticks
+ * - no two-finger drag (it sends arrow keys, which walk and turn the character) and no
+ *   three-finger gestures (keyboard, Escape), so a clumsy touch does nothing unexpected
+ * - the pointer stays visible, for the sticks, also with gestures kept from the game's settings
  */
 object TouchClicks {
     private const val PREFS = "wow_forever"
@@ -42,6 +44,10 @@ object TouchClicks {
         longPressMouseBehavior = TouchGestureConfig.MOUSE_BEHAVIOR_CLICK,
         longPressDelay = 400,
         doubleTapEnabled = false,
+        twoFingerDragEnabled = false,
+        threeFingerTapEnabled = false,
+        threeFingerDragEnabled = false,
+        threeFingerHoldEnabled = false,
         showCursorInTouchscreenMode = true,
     )
 
@@ -52,7 +58,10 @@ object TouchClicks {
      */
     fun gesturesToStore(current: String, lastWritten: String?): String {
         val ours = WOW_GESTURES.toJson()
-        return if (current.isBlank() || current == lastWritten) ours else current
+        if (current.isBlank() || current == lastWritten) return ours
+        // Kept, but with the pointer visible: hidden, the right stick's mouse mode would have no pointer.
+        val kept = TouchGestureConfig.fromJson(current)
+        return if (kept.showCursorInTouchscreenMode) current else kept.copy(showCursorInTouchscreenMode = true).toJson()
     }
 
     /** Sets the container's touch mode for the next session. The caller saves the container. */

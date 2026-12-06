@@ -18,6 +18,9 @@ class TouchClicksTest {
         assertEquals(TouchGestureConfig.ACTION_RIGHT_CLICK, read.longPressAction)
         assertEquals(TouchGestureConfig.MOUSE_BEHAVIOR_CLICK, read.longPressMouseBehavior)
         assertFalse(read.doubleTapEnabled)
+        assertFalse(read.twoFingerDragEnabled)
+        assertFalse(read.threeFingerTapEnabled)
+        assertFalse(read.threeFingerHoldEnabled)
         assertTrue(read.showCursorInTouchscreenMode)
     }
 
@@ -35,8 +38,15 @@ class TouchClicksTest {
 
     @Test
     fun gesturesChangedInTheGameAreKept() {
-        val custom = TouchGestureConfig(doubleTapEnabled = true, longPressDelay = 800).toJson()
+        val custom = TouchGestureConfig(doubleTapEnabled = true, longPressDelay = 800, showCursorInTouchscreenMode = true).toJson()
         assertEquals(custom, TouchClicks.gesturesToStore(custom, ours))
         assertEquals(custom, TouchClicks.gesturesToStore(custom, null))
+    }
+
+    @Test
+    fun keptGesturesGetAVisiblePointer() {
+        val custom = TouchGestureConfig(doubleTapEnabled = true, longPressDelay = 800).toJson()
+        val stored = TouchGestureConfig.fromJson(TouchClicks.gesturesToStore(custom, ours))
+        assertEquals(TouchGestureConfig.fromJson(custom).copy(showCursorInTouchscreenMode = true), stored)
     }
 }
