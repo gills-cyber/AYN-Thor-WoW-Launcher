@@ -68,6 +68,7 @@ import app.gamenative.utils.LaunchTiming
 import com.winlator.core.AppUtils
 import app.gamenative.utils.SettingsBackup
 import app.gamenative.utils.SystemMenuHelper
+import app.gamenative.utils.CameraStickFix
 import app.gamenative.utils.TouchClicks
 import app.gamenative.utils.HealthMonitor
 import app.gamenative.utils.StorageUtils
@@ -1603,12 +1604,10 @@ private fun prepareLaunch(context: Context, gameRoot: File, gpu: GpuProfile, onS
     LaunchTiming.step("game client check or download")
 
     // After the client download, so a first install already has its folder and version.
-    SystemMenuHelper.prepare(
-        context,
-        File(gameRoot, FLAVOR_DIR),
-        WowClientDownloader.readBuildInfo(File(gameRoot, BUILD_INFO))?.get("Version"),
-    )
-    LaunchTiming.step("System button addon")
+    val gameVersion = WowClientDownloader.readBuildInfo(File(gameRoot, BUILD_INFO))?.get("Version")
+    SystemMenuHelper.prepare(context, File(gameRoot, FLAVOR_DIR), gameVersion)
+    CameraStickFix.prepare(File(gameRoot, FLAVOR_DIR), gameVersion)
+    LaunchTiming.step("launcher addons")
 
     onStatus("Configuring ${gpu.label} container...")
     val containerManager = ContainerManager(context)

@@ -157,3 +157,8 @@ Two independent reviews of the whole fork found no blocking problem. Fixed from 
 - This uses the touchscreen mode the game session already had (the in-game menu's touchscreen switch); the launcher now turns it on at launch. Gestures changed in the game's own touch settings are kept (with the pointer made visible). The launcher switch wins over the in-game touchscreen and "disable mouse" switches at each launch. Switching it off on the launcher brings back the touchpad behaviour at the next launch.
 - An independent review found no blocker; from it, the extra multi-finger gestures were turned off and kept gestures always show the pointer.
 - Compiled and unit tested on CI; not yet run on a device.
+
+## 2.7.1.7: camera stick after closing the map
+
+- **Right stick stops turning the camera after the map closes.** With the game's gamepad support on, the map turns on the game's own gamepad cursor and turns off the stick camera. Closing the map with a key (the second screen's Map button sends M) sometimes left it that way, so the right stick steered a cursor nobody saw until R3 was clicked twice. The launcher now installs a small addon, "Thor Camera Fix", that turns the stick camera back on shortly after the map closes, unless another window that wants the cursor (bags, a game window, spell targeting) is still open. It prints "Thor Camera Fix: gave the right stick back to the camera." in chat the first time it acts in a session.
+- Cause found from the game's interface code and gamepad addons; not reproduced on a device.

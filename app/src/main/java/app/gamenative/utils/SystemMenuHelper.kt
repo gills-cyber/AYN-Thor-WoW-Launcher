@@ -76,7 +76,7 @@ object SystemMenuHelper {
         return parts[0] * 10000 + parts[1] * 100 + parts[2]
     }
 
-    private fun writeIfChanged(file: File, text: String) {
+    internal fun writeIfChanged(file: File, text: String) {
         if (file.isFile && runCatching { file.readText() }.getOrNull() == text) return
         file.writeText(text)
     }
