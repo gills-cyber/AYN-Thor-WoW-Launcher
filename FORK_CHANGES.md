@@ -158,6 +158,14 @@ Two independent reviews of the whole fork found no blocking problem. Fixed from 
 - An independent review found no blocker; from it, the extra multi-finger gestures were turned off and kept gestures always show the pointer.
 - Compiled and unit tested on CI; not yet run on a device.
 
+## 2.7.1.6: quicker typing on the pad keyboard
+
+- **The key goes to the game first.** On each key press the pad keyboard used to vibrate and open its letter pop-up before sending the key. Both are calls into the Android system that can take several milliseconds each on a busy device, and the pop-up added and later removed a whole window for every key. The key is now sent the moment the finger lands; vibration and pop-up follow.
+- **The letter pop-ups are reused.** Two pop-up windows are kept while typing and only moved and refilled, instead of a new window per key. They are taken down after 3 seconds without typing and when the keyboard closes.
+- **Shift, Ctrl, Alt and Caps no longer re-draw the whole keyboard.** Only keys whose label or colour changes are updated.
+- What is left is the game itself: it reads keys once per frame, so at the 60 fps cap a letter shows up to one or two frames (about 17 to 33 ms) after the key, plus the time to draw that frame. Nothing was changed there.
+- Not yet run on a device.
+
 ## 2.7.1.7: camera stick after closing the map
 
 - **Right stick stops turning the camera after the map closes.** With the game's gamepad support on, the map turns on the game's own gamepad cursor and turns off the stick camera. Closing the map with a key (the second screen's Map button sends M) sometimes left it that way, so the right stick steered a cursor nobody saw until R3 was clicked twice. The launcher now installs a small addon, "Thor Camera Fix", that turns the stick camera back on shortly after the map closes, unless another window that wants the cursor (bags, a game window, spell targeting) is still open or the cursor was turned on by hand. It only acts when the game cursor is still on, so a pointer used by touch or mouse is left alone. It prints "Thor Camera Fix: gave the right stick back to the camera." in chat the first time it acts in a session.
