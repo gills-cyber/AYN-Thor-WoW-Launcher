@@ -18,7 +18,7 @@ class CameraStickFixTest {
             assertTrue(toc.trimEnd().endsWith("${CameraStickFix.ADDON}.lua"))
             val lua = File(addon, "${CameraStickFix.ADDON}.lua").readText()
             assertTrue(lua.contains("SetGamePadFreeLook"))
-            assertFalse(lua.lines().any { it.trimStart().startsWith("|") && !it.contains("cffffd100") })
+            assertTrue(lua.contains("\"|cffffd100Thor Camera Fix:|r \""))
         } finally {
             dir.deleteRecursively()
         }

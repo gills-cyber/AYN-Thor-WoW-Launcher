@@ -83,16 +83,16 @@ object CameraStickFix {
         |        if ok and not on then return end
         |    end
         |    if cursorWanted() then return end
-        |    local fixed = false
-        |    if call("IsGamePadCursorControlEnabled") then
-        |        call("SetGamePadCursorControl", false)
-        |        fixed = true
-        |    end
+        |    if not call("IsGamePadCursorControlEnabled") then return end
+        |    -- Same check as the game's own windows: never take away a cursor the player turned on by hand.
+        |    if type(_G["CanAutoSetGamePadCursorControl"]) == "function" and not call("CanAutoSetGamePadCursorControl", false) then return end
+        |    call("SetGamePadCursorControl", false)
+        |    -- Only after turning the cursor off here: free look off with the cursor off means the mouse or
+        |    -- touch was used last, and that pointer must stay.
         |    if type(_G["IsGamePadFreelookEnabled"]) == "function" and not call("IsGamePadFreelookEnabled") then
         |        call("SetGamePadFreeLook", true)
-        |        fixed = true
         |    end
-        |    if fixed and not said then
+        |    if not said then
         |        said = true
         |        if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage(TAG .. "gave the right stick back to the camera.") end
         |    end
